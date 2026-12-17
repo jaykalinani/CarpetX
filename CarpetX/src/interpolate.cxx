@@ -588,23 +588,18 @@ static void CarpetX_InterpolateAtMaxLevel(
 
     const auto &restrict patchdata = ghext->patchdata.at(patch);
     containers.at(patch) = Container(patchdata.amrcore.get());
-    const int level = 0;
-    const auto &restrict leveldata = patchdata.leveldata.at(level);
-    const amrex::MFIter mfi(*leveldata.fab);
-    // The mfi can be invalid if the number of processes does not evenly divide
-    // the number of blocks
-    if (!mfi.isValid()) {
-      continue;
-    }
-
-    ParticleTile &particle_tile = containers.at(patch).GetParticles(
-        level)[make_pair(mfi.index(), mfi.LocalTileIndex())];
-
-    const auto old_np = particle_tile.numParticles();
-    const auto new_np = old_np + pinned_particle_tile.numParticles();
-    particle_tile.resize(new_np);
-    amrex::copyParticles(particle_tile, pinned_particle_tile, 0, old_np,
+    // Do not insert into an MFIter-selected local tile. A caller may own
+    // interpolation points while owning no level-0 grid box (for example,
+    // AHFinderDirect with more MPI ranks than level-0 boxes). In that case
+    // MFIter is invalid and the former code silently discarded all of that
+    // rank's points. AddParticlesAtLevel collectively redistributes the
+    // temporary tile to the owning grid rank.
+    ParticleTile particle_tile;
+    particle_tile.define(0, 0);
+    particle_tile.resize(pinned_particle_tile.numParticles());
+    amrex::copyParticles(particle_tile, pinned_particle_tile, 0, 0,
                          pinned_particle_tile.numParticles());
+    containers.at(patch).AddParticlesAtLevel(particle_tile, 0);
   }
 
   // Send particles to interpolation points
